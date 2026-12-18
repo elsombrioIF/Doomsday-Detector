@@ -1,625 +1,266 @@
-#Requires -Version 5.1
-chcp 65001 > $null
-[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+# ModulosExtra.ps1 - [13] Visor de Borrados, [14] Estado CMD/PowerShell
+# Se carga desde el script principal con: . "$PSScriptRoot\ModulosExtra.ps1"
 
-# ============================================================
-# EL SOMBRIO IF - FORENSIC SCANNER (MASTER V29 - PERFECT CENTER)
-# ============================================================
+function New-TablaBorrados([string[]]$cols) {
+    $t = New-Object System.Data.DataTable
+    [void]$t.Columns.Add('Fecha', [datetime])
+    foreach ($c in $cols) { [void]$t.Columns.Add($c) }
+    return ,$t
+}
 
-$script:DefaultModsPath = "$env:APPDATA\.minecraft\mods"
-$script:FirstRun = $true
-
-$script:IllegalKeywords = @(
-    "antighosttotem", "fasttotem", "totemhelper", "autototem", "totem", "switchtotems",
-    "acurateblock", "fastplace", "attacktroughgrass", "periodicattack", "toroautoattack",
-    "maceattack", "autoclicker", "autoclick", "clicker", "macros", "freecam",
-    "tweakeroo", "inventorynext", "hotbaroptimizer", "fastxp", "slotcycler",
-    "quickhotkeys", "itemscroller", "autoswitch", "xray",
-    "nojumpdelay", "noinputlag", "nohitdelay", "elytrabugfix", "firerocketkey",
-    "marrowcrystal", "anchoroptimizer", "quickelytra", "clickcrystals",
-    "radarbro", "zansmap", "voxelmap", "xaerosmap",
-    "aimbot", "killaura", "reach", "fly", "scaffold", "criticals", "jclicker", "ghostclicker",
-    "meteor", "wurst", "aristois", "bleachhack", "mathax", "liquidbounce", 
-    "raven", "vape", "novoline", "flux", "impact", "inertia", "kami", "krypton"
-)
-
-$script:DoomsdayStrings = @(
-    "lYgKfQhaCkHofBf", "?WHt4Y", "!hi!kGD@<nS", "%#ksghCP$NIS7$EQuX", "jnativehook"
-)
-
-$script:WindowsServices = @("dps", "appinfo", "pcasvc", "eventlog", "sysmain", "dusmsvc", "bam")
-
-# ============================================================
-# MOTOR SOMBRIO DECOMPRESSOR SEGURO
-# ============================================================
-if (-not ([System.Management.Automation.PSTypeName]'SombrioDecompressor').Type) {
-    try {
-        Add-Type -TypeDefinition @"
-        using System;
-        using System.Runtime.InteropServices;
-        public class SombrioDecompressor {
-            [DllImport("ntdll.dll")]
-            public static extern uint RtlDecompressBufferEx(ushort CompressionFormat, byte[] UncompressedBuffer, int UncompressedBufferSize, byte[] CompressedBuffer, int CompressedBufferSize, out int FinalUncompressedSize, IntPtr WorkSpace);
-            [DllImport("ntdll.dll")]
-            public static extern uint RtlGetCompressionWorkSpaceSize(ushort CompressionFormat, out uint CompressBufferWorkSpaceSize, out uint CompressFragmentWorkSpaceSize);
-            public static byte[] Decompress(byte[] compressed) {
-                if (compressed == null || compressed.Length < 8) return null;
-                if (compressed[0] != 0x4D || compressed[1] != 0x41 || compressed[2] != 0x4D) return null;
-                int uncompSize = BitConverter.ToInt32(compressed, 4);
-                uint wsComp, wsFrag;
-                if (RtlGetCompressionWorkSpaceSize(4, out wsComp, out wsFrag) != 0) return null;
-                IntPtr workspace = Marshal.AllocHGlobal((int)wsFrag);
-                byte[] result = new byte[uncompSize];
+function Get-PapeleraBorrados {
+    $t = New-TablaBorrados 'Nombre original','Nombre en papelera','Ruta original','Tamano (bytes)','Modificado','Extension cambiada','RutaR'
+    foreach ($d in Get-PSDrive -PSProvider FileSystem) {
+        $bin = Join-Path $d.Root '$Recycle.Bin'
+        if (-not (Test-Path -LiteralPath $bin)) { continue }
+        foreach ($sid in Get-ChildItem -LiteralPath $bin -Directory -Force -ErrorAction SilentlyContinue) {
+            foreach ($i in Get-ChildItem -LiteralPath $sid.FullName -Filter '$I*' -Force -ErrorAction SilentlyContinue) {
                 try {
-                    int finalSize;
-                    byte[] compData = new byte[compressed.Length - 8];
-                    Array.Copy(compressed, 8, compData, 0, compData.Length);
-                    if (RtlDecompressBufferEx(4, result, uncompSize, compData, compData.Length, out finalSize, workspace) != 0) return null;
-                    return result;
-                } finally { Marshal.FreeHGlobal(workspace); }
-            }
-        }
-"@
-    } catch { }
-}
-
-function Get-SafeBytes {
-    param([string]$Path)
-    try { $bytes = [System.IO.File]::ReadAllBytes($Path) } 
-    catch {
-        try {
-            $tempFile = "$env:TEMP\sombrio_scan_$([guid]::NewGuid()).tmp"
-            Copy-Item -Path $Path -Destination $tempFile -Force -ErrorAction Stop
-            $bytes = [System.IO.File]::ReadAllBytes($tempFile)
-            Remove-Item $tempFile -Force -ErrorAction SilentlyContinue
-        } catch { return $null }
-    }
-    
-    if ($null -ne $bytes -and $bytes.Length -ge 8) {
-        if ($bytes[0] -eq 0x4D -and $bytes[1] -eq 0x41 -and $bytes[2] -eq 0x4D) {
-            if (([System.Management.Automation.PSTypeName]'SombrioDecompressor').Type) {
-                $decomp = [SombrioDecompressor]::Decompress($bytes)
-                if ($null -ne $decomp) { return $decomp }
+                    $b = [IO.File]::ReadAllBytes($i.FullName)
+                    $ver = [BitConverter]::ToInt64($b,0)
+                    $size = [BitConverter]::ToInt64($b,8)
+                    $fecha = [DateTime]::FromFileTime([BitConverter]::ToInt64($b,16))
+                    $ini = if ($ver -ge 2) { 28 } else { 24 }
+                    $ruta = [Text.Encoding]::Unicode.GetString($b, $ini, $b.Length - $ini).Split([char]0)[0]
+                    $rName = '$R' + $i.Name.Substring(2)
+                    $rPath = Join-Path $sid.FullName $rName
+                    $r = Get-Item -LiteralPath $rPath -Force -ErrorAction SilentlyContinue
+                    $mod = 'No detectado'
+                    if (-not $r) { $mod = 'Contenido no disponible' }
+                    elseif (-not $r.PSIsContainer -and $r.Length -ne $size) { $mod = 'SI (tamano distinto)' }
+                    elseif ($r.LastWriteTime -gt $fecha.AddSeconds(2)) { $mod = 'SI (editado despues de borrar)' }
+                    $ext = if ([IO.Path]::GetExtension($ruta) -ne [IO.Path]::GetExtension($rName)) { 'SI' } else { 'No' }
+                    [void]$t.Rows.Add($fecha, [IO.Path]::GetFileName($ruta), $rName, $ruta, $size, $mod, $ext, $rPath)
+                } catch { }
             }
         }
     }
-    return $bytes
+    return ,$t
 }
 
-# ============================================================
-# ANIMACIONES Y EFECTOS VISUALES
-# ============================================================
-function Invoke-Typewriter {
-    param([string]$Text, [int]$Speed = 15, [string]$Color = "White")
-    foreach ($char in $Text.ToCharArray()) {
-        Write-Host $char -NoNewline -ForegroundColor $Color
-        Start-Sleep -Milliseconds $Speed
-    }
-    Write-Host ""
-}
-
-function Show-BootAnimation {
-    $furinaAscii = @'
-                                                     .::---:               ::
-                                                    =-..-::-*=            -+.   -+-
-                                                   -: =.     :+          :=+   ===
-                                                  :+ .*       =:        ===-::.==.
-                                                   -: +                :. ..:. -.=.     ..
-                                                    =--=       .....  =:   .=  ==+-   .:++.
-                                                     .-==.    =:...::-:    -.   :*-. :==-.
-                                                        -=-. .+       :=-     :-: .=:=.+.
-                                                          .:=---::::.   -=+:  .  .--.=.
-                                                       :----:  ::.  :=:   :=-:   -  :=:::.
-                                                     :-.:...::- :- ::::=:  -=.: :-.=-----+
-                                                    =. -: :..   . .:    ==  .-.  +-::+.
-                                                  --. =.  .   :    =:    *+  -+=:..:=:
-                                            :---::. -:  -   :+:  =  =:    ++  .+ ..---
-                                             .---::...-.  :-:=  .+   =    .==  --. ..++
-                                            ---:.   :. .--..-+  :=    --.   =+.  +.:-:-+
-                                            =..: :=--=+-===..-  -..: = :--:.:=-  .=. *+.
-                                            *.* -=  *-*..**=  : =..+.=:.   ..=.   .+ :*-
-                                            .--.+:  =-*.  .    :--@*=+=:.-=  :=    =:+:+
-                                              =:*:-. .+=     .    --.-=:  :-  +    -:=-
-                                              :.  ..=-  =-  :::    :-=-    .+=-    --+
-                                                   =-..  .-::..::--= ...-:-.-.     ==.
-                                                  .=: :. -+:::+-..+..+. -==.      :+
-                                                    ::=--=.---+- .-=:=.. ..       :
-                                               .:-::--=: :+:.--*--+=. .:=:::
-                                              =:-:..:.:.  -..-.... :.:  .  --
-                                          .-=-  +=:.=::: .+: .==:=.:-+      =:
-                                          =-:. .+ ..  .  .+-:  .-=.=:-     ..+:                   ::
-     ==::                              .--     .*  =  -=-.     .:-         :--=+          :-::  ---:  ----+=
-    .=::- =--                         --      : +.  --.    .-:::.    .-.      .--  .=:--::. .:-=. ..  :-=:.
-   :+:+ -=. -=                .   ::=-        =:.= .  . -=-:.       -= -=       :=.:*-.:    -:-:     :=:---:
-   #. *  .*. +              :--+::.        .-:.= +. .=-:==.       .=:   .=-      ::: --*.     =..:-:+=--======
- :-:= .-- +.:--           :-=..*         :=-   +:- -: .-.-       :-.      =-        .=-.      ....      ..-:::
- :-.:=: +.::-::-    ..::-:=:: =:..    ..-: .   --==-..= -.      :=         -+       ++:-:-..  .:-.
-  + .-*.:.*::.+:  :*:..     -.:.:-+=::..   +..:. .:.:+  +=     --  ....     =+:.   . ..: *:.--.
-  .:---.- =.+. .:: .=.        :.+--       -:  =-::  +. :+-     +.=--:.:+     :=-:::.     .-=.
-      ..-.+-+=-:    .+.      .*-+-        +:::..::-.+  :+      --..:  :-      .-::. ....::::::::::=-::::::.
-         --.::=::.  -:+   :::.....      ::-:-:==     -=:.=.   :-::-.  .:-        ..:::..          :.-::.  .:-.
-        =-..*=-=    -:+ ::.          :--. :=..==     --: .= .-- :=:--::.:=-.                          ..-:   :=
-        +.  := :+   ::..            .*  .=- :=+     .+= -:+.:     :=.--.   :--:.                         .=.  --
-            :== +=     :.            -:-+:  .::      :: -=+-       :=..--.    .:::::::::::::--==::..      .=. =-
-           == +.=-==    --         :-.:=+   =           -==:+   ..::-*   .-::                  .-=.+:       *-=
-          =:  =-: ---::  .:     :-=. -:-:..-.         ..==:-::::-:    -.    .-=:.                :++.       +-
-          +   -:+:=.=-:-  -.  =-:  .=. :::-=::::::::::.. --: :: :-    .+.      ..-:=.             @:        =
-         :=   +.=.= =.-:=.  --: .==:  .+        ..            .= =      +.         ::-=:        .=.       .=
-         .=   +.= :-=:-:+.:..  ==:    ==::-:..........::=-:::::--=       +:           -*.       =.        =.
-          +:   .=:= -.-=:+   .=-      .+  ........ =:.         --+.       +-           =.     .=        -=
-          .*.    :=:=:-:=:  :=        .+::......:::=.:::::::::::=+.       .*:          =      =      .-:.
-           .+     .:*--=     -=.      .+  ......  -=.   .   ::.=-+-       := =.        +.    .+    .-.
-            .-=     =:.-.     .--:.   .=:-::::::::==:-:::::::::-:-.       =   -.      .=     .=   -:    .:--.
-              ::-:   =+ +:       .+    =-         :=           * -=      --    =:     +.      =-  -=    += .-+
-                  -   +  :::     -.     +         :=           --=.       =     --   +:        -:  :-:      :*
-                  *   :-: *:    +:      -=        :=           .+         +:       --.          :: . .    ::-.
-                  .:-.. =.-:   ::        =.       :=           =.        .=       .=.              ::::::::
-                    =:=:+.:+  +-       :..*       :+          .+        --       :. =:
-                       ..=: +:.      :::  :=      :=          =.     .-:.      -:.   -
-                          + :=      =-     =:     :+         -=      +       ..:     *
-                         --= .=   --     :-.+.    :+         +      --       -:     .=
-                       .=. =- :=...     --  .=    :+        --     .+        .=   .::
-                     .=:    =- .+     -=     --   :=        *.:-:..+          * .-..
-                  .:-:    .: -: -=  --:       +   :=       --    :-.          *-.
-                ::-.    ::-.  +: =-           :+  +.       +                 =-
-             .=-.     --.      := +.           .= +.       =.             .:-.
-          :--.     .--:.....:.  =- +  .:::      :=:=       .+           -::
-      .:=-:.    .--.  ......     =- +..==        .=.+        +         +
-      =--::::-=:-.             .:.+ .=.-          -:=        :=       =:
-           .=-.         ..::-:::. :+ :=            ++         #=    .+:
-          ::-:::::::::::..         -= =:           .+:       .+-: :-:
-                                  =--= +:           =:       .+ +:
-                                 ::  -: +.          =:       .+  =
-                               :+:    +..+          =-       :=  -=
-                             .++       + :=         =-       =:   --
-                             .-        -* .=.       =-       +     =.
-                           .=:          *.  -=      =-      -=      +
-                          =-    ..-:-.  +-.:-:      =-      +=:     :-...
-                        -+-.::::..      .+: -=+     =-     :+ ==     +=.-= --
-                        -:..             .-:=-=-    =:     =   .-:    -..:=.=
-                                           :#*..    =:    =-   ..-::.. .  #:
-                                             :: --  =:    +    +:  ..:  .=+::
-                                            ++*:*:  *.   -=     :*:.:-..=:  :-
-                                             .=.::..+    =        .=+-::=   :::
-                                              .+.-::+   ==-:.      *:.-:=- .+.+.
-                                                +:.-=...+  .+      :.-:.-  :=::
-                                              .:+.: ....   :+       --.=.  .+
-                                              .:=:-:=:..--*-        =.  .  .+
-                                                =+:.....+:.        .*  .  :+:
-                                                :.---=-+:          =     -=
-                                               -:.::..-=           =...:-.
-                                              +-:-*::+-:            ....
-                                              :=:::.---:
-                                              :+:==:  =-
-                                             .:.: .:  -:
-                                            :+-     : +:
-                                            = --::-:.:=
-                                            ==     .=-
-                                             :-:::::
-'@ -split "`n"
-
-    $bootSteps = @(
-        "Inicializando módulos de descompresión NT...",
-        "Resolviendo dependencias remotas y APIs...",
-        "Inyectando hooks en procesos de memoria...",
-        "Sincronizando paleta de colores...",
-        "Estableciendo enlace de sistema seguro..."
-    )
-
-    for ($i=0; $i -lt 15; $i++) {
-        Clear-Host
-        $floatSpaces = " " * (2 + ($i % 3))
-        $lineNum = 0
-        foreach ($line in $furinaAscii) {
-            if ($lineNum -ge 12 -and $lineNum -le 24) { $c = "DarkCyan" }
-            elseif ($lineNum -gt 24 -and $lineNum -le 48) { $c = "Blue" }
-            elseif ($lineNum -gt 48) { $c = "Cyan" }
-            else { $c = "DarkBlue" }
-
-            Write-Host ($floatSpaces + $line.TrimEnd()) -ForegroundColor $c
-            $lineNum++
+function Get-HistorialNTFS([string]$unidad) {
+    $t = New-TablaBorrados 'Evento','Nombre original','Nombre del archivo'
+    $previos = @{}; $origen = @{}
+    foreach ($linea in (fsutil usn readjournal $unidad csv)) {
+        if ($linea -notmatch ',0x([0-9a-fA-F]{8}),') { continue }
+        $flags = [Convert]::ToUInt32($matches[1],16)
+        if (-not ($flags -band 0x3200)) { continue }
+        $e = $linea | ConvertFrom-Csv -Header Usn,Nombre,Len,Num,Razon,Fecha,AttrNum,Attr,FileID,Padre
+        $f = [datetime]::MinValue
+        $fecha = if ([datetime]::TryParse($e.Fecha, [ref]$f)) { $f } else { [DBNull]::Value }
+        $id = $e.FileID
+        if ($flags -band 0x1000) { $previos[$id] = $e.Nombre }
+        if (($flags -band 0x2000) -and ($flags -band 0x80000000) -and $previos[$id]) {
+            $ev = 'Renombrado'
+            if ($e.Nombre -like '$R*') { $ev = 'Enviado a papelera'; $origen[$id] = $previos[$id] }
+            [void]$t.Rows.Add($fecha, $ev, $previos[$id], $e.Nombre)
         }
-
-        $stepIndex = [math]::Min([math]::Floor($i / 3), $bootSteps.Count - 1)
-        Write-Host "`n [Bootloader] $($bootSteps[$stepIndex])" -ForegroundColor Cyan
-        
-        $pct = [math]::Round((($i + 1) / 15) * 100)
-        $barLength = 30
-        $filled = [math]::Round(($pct / 100) * $barLength)
-        $empty = $barLength - $filled
-        $progressBar = "█" * $filled + "▒" * $empty
-        
-        Write-Host " [System]     $pct% [$progressBar]" -ForegroundColor Magenta
-        Start-Sleep -Milliseconds 120
-    }
-    Write-Host "`n [OK] INTERFAZ LISTA. TODOS LOS MÓDULOS CARGADOS Y SEGUROS.`n" -ForegroundColor Green
-    Start-Sleep -Milliseconds 500
-}
-
-function Show-Banner {
-    Clear-Host
-    $banner = @"
-    ███████╗ ██████╗ ███╗   ███╗██████╗ ██████╗ ██╗ ██████╗
-    ██╔════╝██╔═══██╗████╗ ████║██╔══██╗██╔══██╗██║██╔═══██╗
-    ███████╗██║   ██║██╔████╔██║██████╔╝██████╔╝██║██║   ██║
-    ╚════██║██║   ██║██║╚██╔╝██║██╔══██╗██╔══██╗██║██║   ██║
-    ███████║╚██████╔╝██║ ╚═╝ ██║██████╔╝██║  ██║██║╚██████╔╝
-    ╚══════╝ ╚═════╝ ╚═╝     ╚═╝╚═════╝ ╚═╝  ╚═╝╚═╝ ╚═════╝
-"@
-    Write-Host $banner -ForegroundColor Blue
-    Write-Host "                [ ADVANCED FORENSIC SCANNER ]                `n" -ForegroundColor DarkGray
-}
-
-function Show-Header {
-    param([string]$Subtitle)
-    Clear-Host
-    Write-Host "`n     ╔══════════════════════════════════════════════════════════════╗" -ForegroundColor DarkBlue
-    Write-Host "     ║               EL SOMBRIO IF - FORENSIC SCANNER               ║" -ForegroundColor Cyan
-    Write-Host "     ╠══════════════════════════════════════════════════════════════╣" -ForegroundColor DarkBlue
-    $pad = [math]::Max(0, [math]::Floor((60 - $Subtitle.Length) / 2))
-    $str = ((' ' * $pad) + $Subtitle).PadRight(60, ' ')
-    Write-Host ("     ║{0}║" -f $str) -ForegroundColor White
-    Write-Host "     ╚══════════════════════════════════════════════════════════════╝" -ForegroundColor DarkBlue
-    Write-Host ""
-}
-
-function Pause-Scanner {
-    Write-Host "`n"
-    Invoke-Typewriter "     [ Presiona ENTER para regresar al menú principal ]" -Speed 10 -Color DarkGray
-    Read-Host | Out-Null
-}
-
-function Show-DetectionBox {
-    param([array]$Detections, [string]$Title)
-    Write-Host "`n     ╔══════════════════════════════════════════════════════════════╗" -ForegroundColor Red
-    $pad = [math]::Max(0, [math]::Floor((60 - $Title.Length) / 2))
-    $str = ((' ' * $pad) + $Title).PadRight(60, ' ')
-    Write-Host "     ║$str║" -ForegroundColor Red
-    Write-Host "     ╠══════════════════════════════════════════════════════════════╣" -ForegroundColor Red
-    if ($Detections.Count -eq 0) {
-        Write-Host "     ║ No se detectaron anomalías en este escaneo.                  ║" -ForegroundColor Green
-    } else {
-        foreach ($item in $Detections) {
-            if ($item.Length -gt 56) { $item = $item.Substring(0, 53) + "..." }
-            $itemStr = (" > " + $item).PadRight(60, ' ')
-            Write-Host "     ║$itemStr║" -ForegroundColor Yellow
+        if (($flags -band 0x200) -and $e.Nombre -notlike '$I*') {
+            $ev = 'Borrado definitivo'; $orig = $e.Nombre
+            if ($e.Nombre -like '$R*') {
+                $ev = 'Borrado desde la papelera'
+                $orig = if ($origen[$id]) { $origen[$id] } else { '(no registrado)' }
+            }
+            [void]$t.Rows.Add($fecha, $ev, $orig, $e.Nombre)
         }
     }
-    Write-Host "     ╚══════════════════════════════════════════════════════════════╝" -ForegroundColor Red
+    return ,$t
 }
 
-function Test-Administrator { return ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator) }
-
-# ============================================================
-# MÓDULOS DE ESCANEO [1 al 13]
-# ============================================================
-function Start-FullModScan {
-    Show-Header "ANÁLISIS AVANZADO DE MODS (MEOW MOD ANALYZER)"
+function Start-VisorBorrados {
+    Show-Header "VISOR DE ARCHIVOS BORRADOS"
     if (-not (Test-Administrator)) { Write-Host "     [!] Se requiere Administrador."; Pause-Scanner; return }
+    Write-Host "     Abriendo ventana del visor..." -ForegroundColor Cyan
     try {
-        Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force -ErrorAction SilentlyContinue
-        $url = "https://raw.githubusercontent.com/MeowTonynoh/MeowModAnalyzer/main/MeowModAnalyzer.ps1"
-        $scriptContent = Invoke-RestMethod -Uri $url -UseBasicParsing
-        $scriptBlock = [ScriptBlock]::Create($scriptContent)
-        & $scriptBlock
-    } catch { Write-Host "`n     [!] Error: $($_.Exception.Message)" -ForegroundColor Red }
-    Pause-Scanner
+        Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+        [System.Windows.Forms.Application]::EnableVisualStyles()
+        $negro = [Drawing.Color]::FromArgb(14,17,23); $panel = [Drawing.Color]::FromArgb(24,30,42)
+        $azul = [Drawing.Color]::FromArgb(30,110,220); $texto = [Drawing.Color]::White
+
+        $form = New-Object Windows.Forms.Form -Property @{ Text='Visor de archivos borrados'; Width=1200; Height=650; StartPosition='CenterScreen'; BackColor=$negro; ForeColor=$texto }
+        $tabs = New-Object Windows.Forms.TabControl -Property @{ Dock='Fill' }
+        $barra = New-Object Windows.Forms.FlowLayoutPanel -Property @{ Dock='Top'; Height=46; BackColor=$panel; Padding='6,6,6,6' }
+        $estado = New-Object Windows.Forms.Label -Property @{ Dock='Bottom'; Height=26; TextAlign='MiddleLeft'; BackColor=$panel }
+
+        $nuevoGrid = {
+            param($titulo)
+            $p = New-Object Windows.Forms.TabPage -Property @{ Text=$titulo; BackColor=$negro }
+            $g = New-Object Windows.Forms.DataGridView -Property @{ Dock='Fill'; ReadOnly=$true; AllowUserToAddRows=$false; SelectionMode='FullRowSelect'; AutoSizeColumnsMode='Fill'; RowHeadersVisible=$false; BackgroundColor=$negro; EnableHeadersVisualStyles=$false }
+            $g.DefaultCellStyle.BackColor = $panel; $g.DefaultCellStyle.ForeColor = $texto
+            $g.DefaultCellStyle.SelectionBackColor = $azul
+            $g.ColumnHeadersDefaultCellStyle.BackColor = $azul; $g.ColumnHeadersDefaultCellStyle.ForeColor = $texto
+            $p.Controls.Add($g); $tabs.TabPages.Add($p)
+            return $g
+        }
+        $gPap = & $nuevoGrid 'En la papelera (recuperables)'
+        $gHis = & $nuevoGrid 'Historial: definitivos y renombrados'
+
+        $unidades = New-Object Windows.Forms.ComboBox -Property @{ DropDownStyle='DropDownList'; Width=55 }
+        Get-PSDrive -PSProvider FileSystem | ForEach-Object { [void]$unidades.Items.Add("$($_.Name):") }
+        $unidades.SelectedItem = $env:SystemDrive
+        $periodo = New-Object Windows.Forms.ComboBox -Property @{ DropDownStyle='DropDownList'; Width=130 }
+        [void]$periodo.Items.AddRange(@('Todo el tiempo','Ultimas 24 horas','Hoy','Ultimos 7 dias','Ultimos 30 dias'))
+        $periodo.SelectedIndex = 0
+        $orden = New-Object Windows.Forms.ComboBox -Property @{ DropDownStyle='DropDownList'; Width=150 }
+        [void]$orden.Items.AddRange(@('Mas reciente primero','Mas antiguo primero'))
+        $orden.SelectedIndex = 0
+        $buscar = New-Object Windows.Forms.TextBox -Property @{ Width=150 }
+
+        $aplicar = {
+            $g = if ($tabs.SelectedIndex -eq 0) { $gPap } else { $gHis }
+            if (-not $g.DataSource) { return }
+            $f = @()
+            $q = $buscar.Text -replace "[\[\]\*%']", ''
+            if ($q) { $f += "[Nombre original] LIKE '%$q%'" }
+            $desde = switch ($periodo.SelectedIndex) { 1 { (Get-Date).AddHours(-24) } 2 { (Get-Date).Date } 3 { (Get-Date).AddDays(-7) } 4 { (Get-Date).AddDays(-30) } default { $null } }
+            if ($desde) { $f += "Fecha >= #" + $desde.ToString('MM/dd/yyyy HH:mm:ss', [Globalization.CultureInfo]::InvariantCulture) + "#" }
+            $v = $g.DataSource.DefaultView
+            $v.RowFilter = $f -join ' AND '
+            $v.Sort = if ($orden.SelectedIndex -eq 0) { 'Fecha DESC' } else { 'Fecha ASC' }
+            $estado.Text = "$($g.Rows.Count) registros"
+        }.GetNewClosure()
+
+        $btn = { param($txt, $accion) $b = New-Object Windows.Forms.Button -Property @{ Text=$txt; AutoSize=$true; Height=30; FlatStyle='Flat'; BackColor=$azul }; $b.Add_Click($accion); $barra.Controls.Add($b) }
+        $barra.Controls.Add($unidades)
+
+        & $btn 'Analizar' ({
+            $form.Cursor = 'WaitCursor'; $estado.Text = 'Analizando...'; $form.Refresh()
+            $g = if ($tabs.SelectedIndex -eq 0) { $gPap } else { $gHis }
+            $g.DataSource = if ($tabs.SelectedIndex -eq 0) { Get-PapeleraBorrados } else { Get-HistorialNTFS $unidades.SelectedItem }
+            if ($g.Columns['RutaR']) { $g.Columns['RutaR'].Visible = $false }
+            $g.Columns['Fecha'].DefaultCellStyle.Format = 'yyyy-MM-dd HH:mm:ss'
+            & $aplicar
+            $form.Cursor = 'Default'
+        }.GetNewClosure())
+
+        & $btn 'Recuperar' ({
+            $g = if ($tabs.SelectedIndex -eq 0) { $gPap } else { $gHis }
+            if ($g.SelectedRows.Count -eq 0) { $estado.Text = 'Selecciona al menos una fila'; return }
+            $dlg = New-Object Windows.Forms.FolderBrowserDialog -Property @{ Description='Elige donde guardar (mejor en OTRA unidad)' }
+            if ($dlg.ShowDialog() -ne 'OK') { return }
+            if ($tabs.SelectedIndex -eq 0) {
+                $ok = 0
+                foreach ($f in $g.SelectedRows) {
+                    $nombre = [string]$f.Cells['Nombre original'].Value
+                    $dest = Join-Path $dlg.SelectedPath $nombre
+                    if (Test-Path -LiteralPath $dest) { $dest = Join-Path $dlg.SelectedPath ("{0}_{1}" -f [guid]::NewGuid().ToString().Substring(0,6), $nombre) }
+                    try { Copy-Item -LiteralPath $f.Cells['RutaR'].Value -Destination $dest -Recurse -ErrorAction Stop; $ok++ } catch { }
+                }
+                $estado.Text = "Recuperados: $ok de $($g.SelectedRows.Count)"
+            } else {
+                if (-not (Get-Command winfr -ErrorAction SilentlyContinue)) { [void][Windows.Forms.MessageBox]::Show('Instala "Windows File Recovery" desde Microsoft Store.'); return }
+                $src = [string]$unidades.SelectedItem
+                if ($src -eq [IO.Path]::GetPathRoot($dlg.SelectedPath).TrimEnd('\')) { [void][Windows.Forms.MessageBox]::Show('El destino debe estar en otra unidad.'); return }
+                $nombre = [string]$g.SelectedRows[0].Cells['Nombre original'].Value
+                if ($nombre -eq '(no registrado)') { $estado.Text = 'Sin nombre original para buscar'; return }
+                Start-Process cmd -ArgumentList "/k winfr $src `"$($dlg.SelectedPath.TrimEnd('\'))`" /extensive /n `"*$nombre*`""
+            }
+        }.GetNewClosure())
+
+        & $btn 'Exportar CSV' ({
+            $g = if ($tabs.SelectedIndex -eq 0) { $gPap } else { $gHis }
+            if (-not $g.DataSource) { return }
+            $s = New-Object Windows.Forms.SaveFileDialog -Property @{ Filter='CSV|*.csv'; FileName='borrados.csv' }
+            if ($s.ShowDialog() -eq 'OK') { $g.DataSource.DefaultView.ToTable() | Select-Object * -ExcludeProperty RowError,RowState,Table,ItemArray,HasErrors | Export-Csv $s.FileName -NoTypeInformation -Encoding UTF8 }
+        }.GetNewClosure())
+
+        foreach ($par in @(@('Periodo:',$periodo), @('Orden:',$orden), @('Buscar:',$buscar))) {
+            $barra.Controls.Add((New-Object Windows.Forms.Label -Property @{ Text=$par[0]; AutoSize=$true; Margin='10,8,0,0' }))
+            $barra.Controls.Add($par[1])
+        }
+        $periodo.Add_SelectedIndexChanged($aplicar); $orden.Add_SelectedIndexChanged($aplicar)
+        $buscar.Add_TextChanged($aplicar); $tabs.Add_SelectedIndexChanged($aplicar)
+
+        $form.Controls.AddRange(@($tabs, $barra, $estado))
+        [void]$form.ShowDialog()
+    } catch { Write-Host "     [!] Error: $($_.Exception.Message)" -ForegroundColor Red; Pause-Scanner }
 }
 
-function Start-DoomsdayMemoryScan {
-    Show-Header "DETECCIÓN PROFUNDA (DOOMSDAY DETECTOR)"
-    if (-not (Test-Administrator)) { Write-Host "     [!] Se requiere Administrador."; Pause-Scanner; return }
+# ---------------- [14] ESTADO CMD / POWERSHELL ----------------
+function Get-ValorPolitica($ruta, $nombre) {
+    try { (Get-ItemProperty -Path $ruta -Name $nombre -ErrorAction Stop).$nombre } catch { $null }
+}
+
+function Test-ConsolaViva([string]$exe, [string]$argumentos) {
     try {
-        Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force -ErrorAction SilentlyContinue
-        $url = "https://raw.githubusercontent.com/zedoonvm1/powershell-scripts/refs/heads/main/DoomsDayDetector.ps1"
-        $scriptContent = Invoke-RestMethod -Uri $url -UseBasicParsing
-        $scriptBlock = [ScriptBlock]::Create($scriptContent)
-        & $scriptBlock
-    } catch { Write-Host "`n     [!] Error: $($_.Exception.Message)" -ForegroundColor Red }
-    Pause-Scanner
+        $psi = New-Object System.Diagnostics.ProcessStartInfo
+        $psi.FileName = $exe; $psi.Arguments = $argumentos
+        $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true
+        $psi.UseShellExecute = $false; $psi.CreateNoWindow = $true
+        $p = [System.Diagnostics.Process]::Start($psi)
+        if (-not $p.WaitForExit(6000)) { try { $p.Kill() } catch { }; return @{ Ok=$false; Det='No respondio en 6 segundos' } }
+        $o = ($p.StandardOutput.ReadToEnd() + $p.StandardError.ReadToEnd()).Trim()
+        if ($o -match 'SOMBRIO_OK') { return @{ Ok=$true; Det='Ejecuto el comando de prueba' } }
+        return @{ Ok=$false; Det="Salida: $o" }
+    } catch { return @{ Ok=$false; Det="No se pudo iniciar: $($_.Exception.Message)" } }
 }
 
-function Start-SystemScan {
-    $todayStr = (Get-Date).ToString("yyyy-MM-dd")
-    Show-Header "INTERVENCIÓN RÁPIDA (PREFETCH Y BAM)"
-    if (-not (Test-Administrator)) { Write-Host "     [!] Se requieren privilegios de Administrador para leer BAM."; Pause-Scanner; return }
-    $hallazgosAlertas = [System.Collections.Generic.List[string]]::new()
-    $bamPath = "HKLM:\SYSTEM\CurrentControlSet\Services\bam\State\UserSettings\*"
-    foreach ($entry in (Get-ItemProperty $bamPath -ErrorAction SilentlyContinue)) {
-        foreach ($p in ($entry.psobject.properties | Where-Object { $_.Name -match "^[a-zA-Z]:\\" })) {
-            if ($p.Name.ToLower() -match "click|autoclick|macro|jclicker|ghostclicker|meteor|totem|autototem") {
-                $hallazgosAlertas.Add("BAM Oculto: $(Split-Path $p.Name -Leaf)")
-            }
-        }
-    }
-    Show-DetectionBox -Detections $hallazgosAlertas -Title "ALERTAS CRÍTICAS EN PREFETCH Y BAM"
-    Pause-Scanner
-}
-
-function Start-RecycleBinScan {
-    Show-Header "ANÁLISIS DE PAPELERA DE RECICLAJE"
-    $hallazgosPapelera = [System.Collections.Generic.List[string]]::new()
+function Start-EstadoConsolas {
+    Show-Header "ESTADO DE CMD Y POWERSHELL"
+    Write-Host "     Comprobando..." -ForegroundColor Cyan
     try {
-        $shell = New-Object -ComObject Shell.Application
-        foreach ($item in $shell.NameSpace(10).Items()) {
-            if ($item.Name.ToLower() -match "click|macro|ghost|meteor|totem|vape") { $hallazgosPapelera.Add("HACK BORRADO: $($item.Name)") }
+        Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+        [System.Windows.Forms.Application]::EnableVisualStyles()
+        $filas = [System.Collections.Generic.List[object]]::new()
+
+        $cmdExe = "$env:SystemRoot\System32\cmd.exe"
+        $psExe  = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
+        $filas.Add(@('cmd.exe existe', $(if (Test-Path $cmdExe) {'ACTIVO'} else {'BLOQUEADO'}), $cmdExe))
+        $filas.Add(@('powershell.exe existe', $(if (Test-Path $psExe) {'ACTIVO'} else {'BLOQUEADO'}), $psExe))
+
+        $dc = Get-ValorPolitica 'HKCU:\Software\Policies\Microsoft\Windows\System' 'DisableCMD'
+        if ($null -eq $dc) { $dc = Get-ValorPolitica 'HKLM:\Software\Policies\Microsoft\Windows\System' 'DisableCMD' }
+        switch ($dc) {
+            1 { $filas.Add(@('Politica DisableCMD', 'BLOQUEADO', 'DisableCMD=1: CMD y archivos .bat bloqueados')) }
+            2 { $filas.Add(@('Politica DisableCMD', 'ADVERTENCIA', 'DisableCMD=2: consola bloqueada, .bat permitidos')) }
+            default { $filas.Add(@('Politica DisableCMD', 'ACTIVO', 'Sin bloqueo por directiva')) }
         }
-    } catch {}
-    Show-DetectionBox -Detections $hallazgosPapelera -Title "HACKS DETECTADOS EN LA PAPELERA"
-    Pause-Scanner
-}
+        $rt = Get-ValorPolitica 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Policies\System' 'DisableRegistryTools'
+        $filas.Add(@('Herramientas de registro', $(if ($rt -ge 1) {'BLOQUEADO'} else {'ACTIVO'}), $(if ($rt -ge 1) {"DisableRegistryTools=$rt"} else {'regedit permitido'})))
 
-function Start-MacroAudit {
-    Show-Header "AUDITORÍA DE MACROS Y PERIFÉRICOS"
-    $hallazgosMacros = [System.Collections.Generic.List[string]]::new()
-    $pathsToCheck = @(
-        "$env:USERPROFILE\AppData\Local\Logitech\Logitech Gaming Software\settings.json",
-        "$env:USERPROFILE\AppData\Local\LGHUB\settings.db",
-        "C:\Program Files (x86)\Bloody7\Bloody7\Data\Mouse\English\ScriptsMacros\GunLib\"
-    )
-    foreach ($p in $pathsToCheck) { if (Test-Path $p) { $hallazgosMacros.Add("Detectado: $(Split-Path $p -Leaf)") } }
-    Show-DetectionBox -Detections $hallazgosMacros -Title "SOFTWARE DE MACROS DETECTADO"
-    Pause-Scanner
-}
+        $tc = Test-ConsolaViva $cmdExe '/c echo SOMBRIO_OK'
+        $filas.Add(@('PRUEBA REAL: CMD', $(if ($tc.Ok) {'ACTIVO'} else {'BLOQUEADO'}), $tc.Det))
+        $tp = Test-ConsolaViva $psExe '-NoProfile -Command Write-Output SOMBRIO_OK'
+        $filas.Add(@('PRUEBA REAL: PowerShell', $(if ($tp.Ok) {'ACTIVO'} else {'BLOQUEADO'}), $tp.Det))
 
-function Start-DiffKiller {
-    Show-Header "FINALIZADOR DE PROCESOS OCULTOS (DIFF)"
-    $forbidden = @("obs","obs32","obs64","discord","streamlabs","bandicam","sharex","gamebar")
-    $detected = @()
-    foreach ($proc in Get-Process -ErrorAction SilentlyContinue) {
-        if ($forbidden -contains $proc.Name.ToLower()) { $detected += $proc.Name; Write-Host "     [!] Proceso detectado: $($proc.Name)" -ForegroundColor Yellow }
-    }
-    if ($detected.Count -gt 0 -and (Read-Host "`n     ¿Forzar cierre? (S/N)").ToUpper() -eq "S") {
-        foreach ($name in $detected) { Get-Process -Name $name -ErrorAction SilentlyContinue | Stop-Process -Force }
-    }
-    Pause-Scanner
-}
+        $lm = $ExecutionContext.SessionState.LanguageMode
+        $filas.Add(@('Modo de lenguaje PowerShell', $(if ("$lm" -eq 'FullLanguage') {'ACTIVO'} else {'ADVERTENCIA'}), "$lm"))
 
-function Show-WindowsServices {
-    Show-Header "ESTADO DE SERVICIOS WINDOWS"
-    $hallazgosSvc = [System.Collections.Generic.List[string]]::new()
-    foreach ($service in $script:WindowsServices) {
-        $output = @(& sc.exe query $service 2>&1) -join "`n"
-        if ($output -match 'STOPPED' -and ($service -eq "pcasvc" -or $service -eq "bam" -or $service -eq "sysmain")) {
-            $hallazgosSvc.Add("Servicio Apagado: $service")
+        $efectiva = 'Restricted'
+        foreach ($s in (Get-ExecutionPolicy -List)) {
+            if ($s.Scope -eq 'Process') { continue }
+            if ("$($s.ExecutionPolicy)" -ne 'Undefined') { $efectiva = "$($s.ExecutionPolicy)"; break }
         }
-    }
-    Show-DetectionBox -Detections $hallazgosSvc -Title "ALERTAS DE SERVICIOS"
-    Pause-Scanner
-}
+        $gpo = @(Get-ExecutionPolicy -List | Where-Object { $_.Scope -in 'MachinePolicy','UserPolicy' -and "$($_.ExecutionPolicy)" -ne 'Undefined' }).Count -gt 0
+        $estEp = if ($efectiva -in 'Restricted','AllSigned') { 'ADVERTENCIA' } else { 'ACTIVO' }
+        $filas.Add(@('Politica de ejecucion de scripts', $estEp, "$efectiva" + $(if ($gpo) {' (impuesta por GPO)'} else {''}) + $(if ($estEp -eq 'ADVERTENCIA') {' - scripts .ps1 bloqueados, comandos sueltos si'} else {''})))
 
-function Start-DllScan {
-    Show-Header "ANÁLISIS DE DLLs MODIFICADAS"
-    if (-not (Test-Administrator)) { Write-Host "     [!] Se requiere Administrador."; Pause-Scanner; return }
-    $hallazgosDLL = [System.Collections.Generic.List[string]]::new()
-    foreach ($file in (Get-ChildItem -Path "$env:SystemRoot\System32" -Filter "*.dll" -File -ErrorAction SilentlyContinue | Where-Object { $_.LastWriteTime -ge (Get-Date).AddDays(-30) })) {
-        if ((Get-AuthenticodeSignature $file.FullName -ErrorAction SilentlyContinue).Status -ne 'Valid') {
-            $hallazgosDLL.Add("$($file.Name) (Sin Firma)")
+        $ap = Get-Service AppIDSvc -ErrorAction SilentlyContinue
+        $filas.Add(@('AppLocker (AppIDSvc)', $(if ($ap -and $ap.Status -eq 'Running') {'ADVERTENCIA'} else {'INFO'}), $(if ($ap) {"Servicio: $($ap.Status)"} else {'No encontrado'})))
+
+        foreach ($n in 'cmd','powershell','pwsh','WindowsTerminal') {
+            $pr = @(Get-Process -Name $n -ErrorAction SilentlyContinue)
+            $filas.Add(@("Proceso $n", $(if ($pr.Count) {'ABIERTO'} else {'CERRADO'}), $(if ($pr.Count) {"$($pr.Count) abierto(s), PID: $(($pr.Id) -join ', ')"} else {'No esta en ejecucion'})))
         }
-    }
-    Show-DetectionBox -Detections $hallazgosDLL -Title "DLLs ANÓMALAS (ÚLTIMO MES)"
-    Pause-Scanner
-}
 
-function Start-SSToolsHub {
-    Show-Header "HUB DE HERRAMIENTAS SS"
-    $tools = @(
-        [PSCustomObject]@{ Id=1; Name="System Informer"; Url="https://sourceforge.net/projects/systeminformer/files/latest/download"; Icon="✦" }
-        [PSCustomObject]@{ Id=2; Name="JournalTrace"; Url="https://github.com/ponei/JournalTrace/releases/download/1.0/JournalTrace.exe"; Icon="▶" }
-    )
-    foreach ($t in $tools) { Write-Host "     [$($t.Id)] $($t.Icon) $($t.Name)" -ForegroundColor White }
-    $choice = (Read-Host "`n     [COMANDO] ID (o 0 salir)").Trim()
-    if ($choice -ne "0") {
-        $sel = $tools | Where-Object { $_.Id.ToString() -eq $choice }
-        if ($sel) {
-            try {
-                $out = "$env:TEMP\$(($sel.Name -replace '\s','_')).exe"
-                Invoke-WebRequest -Uri $sel.Url -OutFile $out -UseBasicParsing -TimeoutSec 15
-                Start-Process $out -Wait
-            } catch { Start-Process $sel.Url }
+        if ($tc.Ok -and $tp.Ok) { $veredicto = 'SE PUEDEN USAR COMANDOS (CMD y PowerShell funcionan)'; $colV = 'LightGreen' }
+        elseif ($tc.Ok -or $tp.Ok) { $veredicto = 'PARCIAL: solo una de las dos consolas funciona'; $colV = 'Gold' }
+        else { $veredicto = 'NO SE PUEDEN USAR COMANDOS (ambas bloqueadas)'; $colV = 'Tomato' }
+
+        $form = New-Object Windows.Forms.Form -Property @{ Text='Estado de CMD y PowerShell'; Width=900; Height=560; StartPosition='CenterScreen'; BackColor=[Drawing.Color]::FromArgb(14,17,23); ForeColor=[Drawing.Color]::White }
+        $lbl = New-Object Windows.Forms.Label -Property @{ Dock='Top'; Height=50; TextAlign='MiddleCenter'; Font=(New-Object Drawing.Font('Segoe UI',14,[Drawing.FontStyle]::Bold)); Text=$veredicto; ForeColor=[Drawing.Color]::$colV; BackColor=[Drawing.Color]::FromArgb(24,30,42) }
+        $g = New-Object Windows.Forms.DataGridView -Property @{ Dock='Fill'; ReadOnly=$true; AllowUserToAddRows=$false; RowHeadersVisible=$false; AutoSizeColumnsMode='Fill'; SelectionMode='FullRowSelect'; BackgroundColor=[Drawing.Color]::FromArgb(14,17,23); EnableHeadersVisualStyles=$false }
+        $g.DefaultCellStyle.BackColor = [Drawing.Color]::FromArgb(24,30,42)
+        $g.ColumnHeadersDefaultCellStyle.BackColor = [Drawing.Color]::FromArgb(30,110,220)
+        $g.ColumnHeadersDefaultCellStyle.ForeColor = [Drawing.Color]::White
+        foreach ($c in 'Comprobacion','Estado','Detalle') { [void]$g.Columns.Add($c, $c) }
+        $g.Columns[0].FillWeight = 35; $g.Columns[1].FillWeight = 18; $g.Columns[2].FillWeight = 47
+        $colores = @{ ACTIVO='LightGreen'; BLOQUEADO='Tomato'; ADVERTENCIA='Gold'; INFO='LightSkyBlue'; ABIERTO='Cyan'; CERRADO='Gray' }
+        foreach ($f in $filas) {
+            $i = $g.Rows.Add($f[0], $f[1], $f[2])
+            $g.Rows[$i].DefaultCellStyle.ForeColor = [Drawing.Color]::($colores[$f[1]])
         }
-    }
+        $form.Controls.AddRange(@($g, $lbl))
+        [void]$form.ShowDialog()
+    } catch { Write-Host "     [!] Error: $($_.Exception.Message)" -ForegroundColor Red; Pause-Scanner }
 }
-
-function Start-RemoteScript {
-    Show-Header "PAYLOAD HUB (GITHUB)"
-    if (-not (Test-Administrator)) { Write-Host "     [!] Se requiere Administrador."; Pause-Scanner; return }
-    $payloads = @(
-        [PSCustomObject]@{ Id=1; Name="Lilith Services"; Url="https://raw.githubusercontent.com/praiselily/lilith-ps/refs/heads/main/Services.ps1" },
-        [PSCustomObject]@{ Id=2; Name="Ordiff Kill ScreenRecording"; Url="https://raw.githubusercontent.com/Orbdiff/powershell/refs/heads/main/kill-screen-processes.ps1" }
-    )
-    foreach ($p in $payloads) { Write-Host "     [$($p.Id)] $($p.Name)" -ForegroundColor White }
-    $choice = (Read-Host "`n     [COMANDO] ID (o 0 salir)").Trim()
-    if ($choice -ne "0") {
-        $sel = $payloads | Where-Object { $_.Id.ToString() -eq $choice }
-        if ($sel) {
-            try {
-                Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force -ErrorAction SilentlyContinue
-                & ([ScriptBlock]::Create((Invoke-RestMethod -Uri $sel.Url -UseBasicParsing)))
-            } catch { Write-Host "     [!] Error: $($_.Exception.Message)" -ForegroundColor Red }
-        }
-    }
-    Pause-Scanner
-}
-
-function Start-FullDiskScan {
-    Show-Header "ANÁLISIS COMPLETO DEL DISCO"
-    $hallazgosDisco = [System.Collections.Generic.List[string]]::new()
-    foreach ($f in (Get-ChildItem -Path "C:\Users" -Recurse -File -Include "*.jar","*.exe","*.dll" -ErrorAction SilentlyContinue | Where-Object { $_.Name -match "clicker|autoclick|ghost|meteor|wurst|vape|raven|dooms" })) {
-        $hallazgosDisco.Add("$($f.Name) | Carpeta: $($f.Directory.Name)")
-    }
-    Show-DetectionBox -Detections $hallazgosDisco -Title "ARCHIVOS SOSPECHOSOS EN DISCO"
-    Pause-Scanner
-}
-
-function Start-WinRCommands {
-    Show-Header "RUTAS DE ANÁLISIS MANUAL (WIN + R)"
-    $rutas = @(
-        [PSCustomObject]@{ Id=1; Cmd="C:\`$Recycle.bin"; Desc="Papelera" },
-        [PSCustomObject]@{ Id=2; Cmd="regedit"; Desc="Registro" },
-        [PSCustomObject]@{ Id=3; Cmd="C:\Windows\Prefetch"; Desc="Prefetch" }
-    )
-    foreach ($r in $rutas) { Write-Host "     [$($r.Id)] $($r.Cmd) ➜ $($r.Desc)" -ForegroundColor Yellow }
-    $choice = (Read-Host "`n     [COMANDO] ID (o 0 salir)").Trim()
-    if ($choice -ne "0") {
-        $sel = $rutas | Where-Object { $_.Id.ToString() -eq $choice }
-        if ($sel) { Start-Process ($sel.Cmd -eq "regedit" ? "regedit" : "explorer.exe") $sel.Cmd }
-    }
-}
-
-# ============================================================
-# MENÚ PRINCIPAL PERFECTAMENTE CENTRADO Y ALINEADO (MASTER V30)
-# ============================================================
-function Show-MainMenu {
-
-    if ($script:FirstRun) {
-        Show-BootAnimation
-        $script:FirstRun = $false
-    }
-
-    $sideGirl = @(
-        "                                                     .::---:               ::"
-        "                                                    =-..-::-*=            -+.   -+-"
-        "                                                   -: =.     :+          :=+   ==="
-        "                                                  :+ .*       =:        ===-::.==."
-        "                                                   -: +                :. ..:. -.=.     .."
-        "                                                    =--=       .....  =:   .=  ==+-   .:++."
-        "                                                     .-==.    =:...::-:    -.   :*-. :==-."
-        "                                                        -=-. .+       :=-     :-: .=:=.+"
-        "                                                          .:=---::::.   -=+:  .  .--.=."
-        "                                                       :----:  ::.  :=:   :=-:   -  :=:::."
-        "                                                     :-.:...::- :- ::::=:  -=.: :-.=-----+"
-        "                                                    =. -: :..   . .:    ==  .-.  +-::+."
-        "                                                  --. =.  .   :    =:    *+  -+=:..:=:"
-        "                                            :---::. -:  -   :+:  =  =:    ++  .+ ..---"
-        "                                             .---::...-.  :-:=  .+   =    .==  --. ..++"
-        "                                            ---:.   :. .--..-+  :=    --.   =+.  +.:-:-+"
-        "                                            =..: :=--=+-===..-  -..: = :--:.:=-  .=. *+."
-        "                                            *.* -=  *-*..**=  : =..+.=:.   ..=.   .+ :*-"
-        "                                            .--.+:  =-*.  .    :--@*=+=:.-=  :=    =:+:+"
-        "                                              =:*:-. .+=     .    --.-=:  :-  +    -:=-"
-        "                                              :.  ..=-  =-  :::    :-=-    .+=-    --+"
-        "                                                   =-..  .-::..::--= ...-:-.-.     ==."
-        "                                                  .=: :. -+:::+-..+..+. -==.      :+"
-        "                                                    ::=--=.---+- .-=:=.. ..       :"
-        "                                               .:-::--=: :+:.--*--+=. .:=:::"
-        "                                              =:-:..:.:.  -..-.... :.:  .  --"
-        "                                          .-=-  +=:.=::: .+: .==:=.:-+      =:"
-        "                                          =-:. .+ ..  .  .+-:  .-=.=:-     ..+:"
-        "                                              ::--. .:.    .-:.    .:-.   .      :-"
-        "                                               .--=:.     =-.    .+:          .:"
-        "                                                .-::.    .+:     =.          ."
-        "                                                 .-==:  .=.     =.        .:"
-        "                                                    :=--+     -=      .-:"
-        "                                                      .+:    .+.    .:"
-        "                                                      :=    .=.   .-"
-        "                                                       =.   +."
-        "                                                       -=  -=  .:"
-        "                                                        +. +.  ="
-        "                                                       -=+  .+"
-        "                                                         +:  ="
-        "                                                         :=  +"
-        "                                                          +:-"
-        "                                                          :=."
-        "                                                         .::"
-    )
-
-    while ($true) {
-
-        try {
-
-            Show-Banner
-
-            $menuLines = @(
-                "       ╔═══════════════════════════════════════════════════════════════════════╗"
-                "       ║                  [ MODULO CENTRAL DE INTERVENCION ]                   ║"
-                "       ╚═══════════════════════════════════════════════════════════════════════╝"
-                "                                                                                "
-                "       [  1  ] Analizar Mods            [  8  ] Análisis DLLs (1 MES)     "
-                "       [  2  ] Doomsday Detector        [  9  ] Hub Herramientas SS       "
-                "       [  3  ] Análisis Prefetch/BAM      [ 10  ] Hub Payloads (GitHub)     "
-                "       [  4  ] Análisis Papelera          [ 11  ] Análisis Completo Disco   "
-                "       [  5  ] Auditoría de Macros        [ 12  ] Rutas Manuales (Win+R)    "
-                "       [  6  ] Killer Screen (Diff)       [ 13  ] Salir de Framework        "
-                "       [  7  ] Servicios Windows                                      "
-                "                                                                                "
-                "       ─────────────────────────────────────────────────────────────────"
-            )
-
-            $leftWidth = 79
-            $gap = "    "
-            $totalLines = [math]::Max($menuLines.Count, $sideGirl.Count)
-
-            for ($i = 0; $i -lt $totalLines; $i++) {
-
-                if ($i -lt $menuLines.Count) {
-                    $left = $menuLines[$i]
-                    Write-Host $left.PadRight($leftWidth) -NoNewline -ForegroundColor Blue
-                } else {
-                    Write-Host (" " * $leftWidth) -NoNewline
-                }
-
-                Write-Host $gap -NoNewline
-
-                if ($i -lt $sideGirl.Count) {
-                    $girlLine = $sideGirl[$i].TrimEnd()
-
-                    if ($i -ge 12 -and $i -le 24) {
-                        Write-Host $girlLine -ForegroundColor DarkCyan
-                    } elseif ($i -gt 24 -and $i -le 48) {
-                        Write-Host $girlLine -ForegroundColor Blue
-                    } else {
-                        Write-Host $girlLine -ForegroundColor Cyan
-                    }
-                } else {
-                    Write-Host ""
-                }
-            }
-
-            Write-Host ""
-            $option = (Read-Host "       [ROOT] Selecciona un módulo [1-13]").Trim()
-
-            switch ($option) {
-                "1"  { Start-FullModScan }
-                "01" { Start-FullModScan }
-                "2"  { Start-DoomsdayMemoryScan }
-                "02" { Start-DoomsdayMemoryScan }
-                "3"  { Start-SystemScan }
-                "03" { Start-SystemScan }
-                "4"  { Start-RecycleBinScan }
-                "04" { Start-RecycleBinScan }
-                "5"  { Start-MacroAudit }
-                "05" { Start-MacroAudit }
-                "6"  { Start-DiffKiller }
-                "06" { Start-DiffKiller }
-                "7"  { Show-WindowsServices }
-                "07" { Show-WindowsServices }
-                "8"  { Start-DllScan }
-                "08" { Start-DllScan }
-                "9"  { Start-SSToolsHub }
-                "09" { Start-SSToolsHub }
-                "10" { Start-RemoteScript }
-                "11" { Start-FullDiskScan }
-                "12" { Start-WinRCommands }
-                "13" { 
-                    Clear-Host
-                    Invoke-Typewriter "`n       [!] CERRANDO CONEXIÓN. HASTA LUEGO, JOAQUÍN.`n" -Color Red
-                    return 
-                }
-                default { 
-                    Write-Host "`n       [!] Entrada no reconocida en el sistema." -ForegroundColor Red
-                    Start-Sleep -Seconds 1 
-                }
-            }
-        }
-        catch {
-            Write-Host "`n       [!] Interrupción detectada. Forzando reinicio de interfaz." -ForegroundColor Red
-            Start-Sleep -Seconds 2
-        }
-    }
-}
-
-# ============================================================
-# INICIO
-# ============================================================
-Show-MainMenu
